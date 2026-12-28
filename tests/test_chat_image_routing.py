@@ -1,17 +1,32 @@
-import sys
-for mod_name in ["src.endpoint_resolver", "src.database", "core.database"]:
-    _mod = sys.modules.get(mod_name)
-    if _mod is not None and not getattr(_mod, "__file__", None):
-        sys.modules.pop(mod_name, None)
-
 import json
+import sys
 from types import SimpleNamespace
 
-from tests.helpers.import_state import clear_fake_endpoint_resolver_modules
+from tests.helpers.import_state import (
+    clear_fake_endpoint_resolver_modules,
+    preserve_import_state,
+)
 
-clear_fake_endpoint_resolver_modules("routes.chat_routes")
+# Evict any stubbed resolver/database modules so chat_routes imports against
+# the real ones — but restore the previous import state afterwards. The bare
+# pop this used to do leaked: conftest's src.database stub vanished for the
+# rest of the session, later files' `if mod not in sys.modules` guards then
+# installed MagicMock stand-ins, and call-time `from src.database import ...`
+# lookups landed on a different module object than the one other test files
+# had bound (full-suite-only failures in test_model_routes and
+# test_session_tools_registry). Same pattern as test_webhook_task_refs.py.
+with preserve_import_state(
+    "src.endpoint_resolver", "src.database", "core.database",
+    "routes.chat_routes", "routes.model_routes",
+):
+    for mod_name in ["src.endpoint_resolver", "src.database", "core.database"]:
+        _mod = sys.modules.get(mod_name)
+        if _mod is not None and not getattr(_mod, "__file__", None):
+            sys.modules.pop(mod_name, None)
 
-from routes import chat_routes
+    clear_fake_endpoint_resolver_modules("routes.chat_routes")
+
+    from routes import chat_routes
 
 
 class _FakeQuery:
